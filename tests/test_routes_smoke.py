@@ -58,7 +58,10 @@ def test_index_lists_every_get_route(client: FlaskClient) -> None:
 
 
 def test_daily_is_counts_with_daily_resolution(client: FlaskClient) -> None:
-    with patch.object(bikecounters, 'query', return_value=[]) as mock_query:
+    with (
+        patch.object(bikecounters, 'query', return_value=[]) as mock_query,
+        patch.object(bikecounters, '_location_daily', return_value=({}, set())),
+    ):
         daily = client.get('/bikecounters/api/daily/eco_prazdroj?resolution=hourly&from=2025-06-01')
         counts = client.get('/bikecounters/api/counts/eco_prazdroj?resolution=daily&from=2025-06-01')
     assert daily.get_json() == counts.get_json()

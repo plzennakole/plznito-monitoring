@@ -51,7 +51,11 @@ def test_api_counts_flags_truncated_result(
             return [{'source_id': params[0], 'period': '2025-06-01', 'bikes': 1, 'scooters': 0}] * per_collector_rows
         return [{'period': '2025-06-01', 'bikes': 1, 'scooters': 0}] * combined_rows
 
-    with patch.object(bikecounters, '_MAX_RESULT_ROWS', 3), patch.object(bikecounters, 'query', side_effect=fake_query):
+    with (
+        patch.object(bikecounters, '_MAX_RESULT_ROWS', 3),
+        patch.object(bikecounters, 'query', side_effect=fake_query),
+        patch.object(bikecounters, '_location_daily', return_value=({}, set())),
+    ):
         response = client.get('/bikecounters/api/counts/eco_prazdroj')
     assert response.get_json()['truncated'] is expected
 

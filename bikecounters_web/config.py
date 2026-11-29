@@ -49,6 +49,11 @@ PALETTE = [
 # Camera locations additionally have:
 #   cam_id      – numeric camera ID for the API URL
 #   collectors  – [{"collector_id", "source_id", "label", "color"}, ...]
+#
+# Any location may also have (see bikecounters_web/outliers.py):
+#   exclude_days – days always left out of charts and statistics (known incidents),
+#                  items "YYYY-MM-DD" or inclusive ranges "YYYY-MM-DD..YYYY-MM-DD"
+#   include_days – days never excluded (false positives of the outlier detector)
 
 LOCATIONS: list[dict[str, Any]] = [
     # ── Eco-counter ──────────────────────────────────────────────────────────
@@ -79,6 +84,8 @@ LOCATIONS: list[dict[str, Any]] = [
             {"source_id": "eco_300048587_in", "label": "↗ Centrum → Bolevec", "color": "#58a6ff"},
             {"source_id": "eco_300048587_out", "label": "↙ Bolevec → Centrum", "color": "#1a4d8f"},
         ],
+        # Water in the detector wires: scooters ~20× normal, then one direction ~3×.
+        "exclude_days": ["2026-05-04..2026-05-12"],
     },
     # ── Cameras ───────────────────────────────────────────────────────────────
     {
