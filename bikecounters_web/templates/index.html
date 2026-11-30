@@ -732,6 +732,12 @@ async function selectLocation(locId) {
   }
 }
 
+// Outlier days (corrupted counter data) of the whole history, from the daily counts payload.
+function isExcluded(ts) {
+  const excluded = (dailyData || currentData)?.excluded || [];
+  return excluded.includes(ts.slice(0, 10));
+}
+
 function getResolution() {
   return activeRange === 7 ? 'hourly' : 'daily';
 }
@@ -868,6 +874,7 @@ function renderStatCards() {
     if (!d) continue;
     if (!first) first = d;
     last = d;
+    if (isExcluded(d)) continue;
     if (d === yStr)         { yd.bikes  += r.bikes; yd.scooters  += r.scooters; }
     if (d.startsWith(mStr)) { mo.bikes  += r.bikes; mo.scooters  += r.scooters; }
     if (d.startsWith(yr))   { cal.bikes += r.bikes; cal.scooters += r.scooters; }
@@ -901,8 +908,11 @@ function renderStatCards() {
     </div>`).join('');
 
   const noteEl = document.getElementById('data-range');
+  const excluded = (dailyData || currentData).excluded || [];
+  const excludedNote = excluded.length === 0 ? '' :
+    ` · <span title="${excluded.join(', ')}">vyřazeno ${excluded.length} dní s chybnými daty</span>`;
   if (noteEl && first && last)
-    noteEl.innerHTML = `<span>${first} – ${last}</span>`;
+    noteEl.innerHTML = `<span>${first} – ${last}</span>${excludedNote}`;
 }
 
 // ── Chart ──────────────────────────────────────────────────────────────────────
@@ -974,6 +984,10 @@ function initChart() {
       return ` ${item.dataset.label}: ${item.parsed.y?.toLocaleString('cs-CZ') ?? '—'}`;
     },
     filter: item => item.parsed.y != null,
+    afterBody: items => {
+      const ts = currentDates[items[0]?.dataIndex];
+      return ts && isExcluded(ts) ? ' vyřazeno (chybná data čidla)' : '';
+    },
   };
   options.scales.y1 = {
     type: 'linear', display: false, position: 'right',
@@ -1133,7 +1147,7 @@ function buildDatasets(filtered) {
     const ds = {
       type: chartType,
       label: currentLoc.name,
-      data: filtered.map(d => dataMap.get(d) ?? 0),
+      data: filtered.map(d => isExcluded(d) ? null : (dataMap.get(d) ?? 0)),
       borderColor: color,
       backgroundColor: isHourly ? color + 'cc' : color + '14',
       borderWidth: isHourly ? 0 : 2,
@@ -1152,7 +1166,7 @@ function buildDatasets(filtered) {
       datasets.push({
         type: chartType,
         label: col.label,
-        data: filtered.map(d => dataMap.get(d) ?? 0),
+        data: filtered.map(d => isExcluded(d) ? null : (dataMap.get(d) ?? 0)),
         borderColor: col.color,
         backgroundColor: isHourly ? col.color + 'cc' : col.color + '10',
         borderWidth: isHourly ? 0 : 2,

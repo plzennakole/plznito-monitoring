@@ -13,6 +13,7 @@ from app.cors import add_cors_headers
 from app.extensions import cache
 from app.settings import env_flag, env_int
 from bikecounters_web import config as bw_cfg
+from bikecounters_web import outliers as bw_outliers
 from bikecounters_web import yoy as bw_yoy
 
 logger = logging.getLogger(__name__)
@@ -168,14 +169,15 @@ def _counts_payload(loc_id: str, resolution: str, from_date: str | None, to_date
     :param resolution: ``"hourly"``; anything else means ``"daily"``.
     :param from_date: Optional range start ``YYYY-MM-DD``, inclusive.
     :param to_date: Optional range end ``YYYY-MM-DD``, inclusive.
-    :return: ``{resolution, combined, collectors, truncated}``; ``truncated`` is true when the
-        row limit cut the result.
+    :return: ``{resolution, combined, collectors, truncated, excluded}``; ``truncated`` is true when the
+        row limit cut the result, ``excluded`` lists outlier days (``YYYY-MM-DD``) of the whole history
+        that charts and sums should leave out.
     """
     collectors = _get_location(loc_id)['collectors']
     if resolution != 'hourly':
         resolution = 'daily'
     if not collectors:
-        return {'resolution': resolution, 'combined': [], 'collectors': [], 'truncated': False}
+        return {'resolution': resolution, 'combined': [], 'collectors': [], 'truncated': False, 'excluded': []}
 
     _validate_date_range(from_date, to_date)
     trunc = _RESOLUTION_TRUNC[resolution]
@@ -247,6 +249,7 @@ def _counts_payload(loc_id: str, resolution: str, from_date: str | None, to_date
             for col in collectors
         ],
         'truncated': truncated,
+        'excluded': sorted(day.isoformat() for day in _location_daily(loc_id)[1]),
     }
 
 
@@ -303,16 +306,55 @@ def _daily_combined(source_ids: list[str]) -> list[dict[str, Any]]:
     )
 
 
+def _daily_by_source(source_ids: list[str]) -> list[dict[str, Any]]:
+    """
+    Daily totals of each of the given sources.
+
+    :param source_ids: Collector source ids.
+    :return: Rows ``{source_id, ts, bikes, scooters}``.
+    """
+    placeholders = ','.join('?' * len(source_ids))
+    return query(
+        f"""
+        SELECT source_id,
+               substr(ts, 1, 10) AS ts,
+               SUM(bikes)        AS bikes,
+               SUM(scooters)     AS scooters
+        FROM counts
+        WHERE source_id IN ({placeholders})
+        GROUP BY source_id, substr(ts, 1, 10)
+        """,
+        source_ids,
+    )
+
+
+@cache.memoize(timeout=CACHE_TIMEOUT_SECONDS)
+def _location_daily(loc_id: str) -> tuple[dict[date, int], set[date]]:
+    """
+    Daily totals of a known location and its outlier days.
+
+    :param loc_id: Id of a configured location.
+    :return: ``(totals per day with outages dropped, days to exclude)``.
+    """
+    loc = bw_cfg.LOCATION_BY_ID[loc_id]
+    source_ids = [c['source_id'] for c in loc['collectors']]
+    if not source_ids:
+        return {}, set()
+    components = bw_outliers.components_from_rows(_daily_by_source(source_ids))
+    excluded = bw_outliers.excluded_days(components, loc.get('exclude_days', []), loc.get('include_days', []))
+    return bw_yoy.daily_totals(_daily_combined(source_ids)), excluded
+
+
 def _location_yoy(loc: dict[str, Any], ref_date: date) -> dict[str, Any]:
     """
-    Year-over-year stats of a location up to and including ``ref_date``.
+    Year-over-year stats of a location up to and including ``ref_date``; outlier days count as missing.
 
     :param loc: Location config.
     :param ref_date: Last day to include.
     :return: ``{monthly, mtd, ytd}``.
     """
-    source_ids = [c['source_id'] for c in loc['collectors']]
-    daily = bw_yoy.daily_totals(_daily_combined(source_ids)) if source_ids else {}
+    totals, excluded = _location_daily(loc['id'])
+    daily = {day: total for day, total in totals.items() if day not in excluded}
     return {
         'monthly': bw_yoy.add_monthly_yoy(bw_yoy.monthly_stats(daily)),
         'mtd': bw_yoy.period_yoy(daily, ref_date.replace(day=1), ref_date),
@@ -357,6 +399,23 @@ def api_yoy_all() -> Response:
             }
         )
     return jsonify({'ref_date': ref_date.isoformat(), 'locations': result})
+
+
+@bp.route('/api/outliers/<loc_id>')
+def api_outliers(loc_id: str) -> Response:
+    """Days excluded from charts and statistics of a location, with their totals and origin."""
+    loc = _get_location(loc_id)
+    totals, excluded = _location_daily(loc_id)
+    manual = bw_outliers.parse_days(loc.get('exclude_days', []))
+    return jsonify(
+        {
+            'location': loc_id,
+            'days': [
+                {'date': day.isoformat(), 'total': totals.get(day, 0), 'origin': 'manual' if day in manual else 'auto'}
+                for day in sorted(excluded)
+            ],
+        }
+    )
 
 
 @bp.route('/api/debug/<loc_id>')

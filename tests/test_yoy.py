@@ -154,7 +154,7 @@ def test_api_yoy_location_unknown_returns_404(client) -> None:
 
 
 def test_api_yoy_location_shape(client) -> None:
-    rows = [_row('2025-06-01', 100), _row('2026-06-01', 110)]
+    rows = [{**_row('2025-06-01', 100), 'source_id': 'eco_x_in'}, {**_row('2026-06-01', 110), 'source_id': 'eco_x_in'}]
     with (
         patch.object(bikecounters, 'query', return_value=rows),
         patch.object(bikecounters, '_yoy_ref_date', return_value=date(2026, 6, 30)),
